@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Network Monitor</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: #0f1117;
+      color: #e0e0e0;
+      min-height: 100vh;
+    }
+
+    header {
+      background: #1a1d2e;
+      padding: 18px 30px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #2e3150;
+    }
+
+    header h1 { font-size: 1.4rem; color: #7eb8f7; }
+    header span { font-size: 0.85rem; color: #888; }
+
+    .container { padding: 24px 30px; }
+
+    /* ── Status Cards ── */
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 28px;
+    }
+
+    .card {
+      background: #1a1d2e;
+      border-radius: 12px;
+      padding: 18px 20px;
+      border-left: 4px solid #2e3150;
+      transition: transform 0.2s;
+    }
+
+    .card:hover { transform: translateY(-2px); }
+    .card.online  { border-left-color: #4caf7d; }
+    .card.offline { border-left-color: #e05c5c; }
+
+    .card .device-name { font-size: 0.95rem; font-weight: 600; margin-bottom: 6px; }
+    .card .device-ip   { font-size: 0.78rem; color: #888; margin-bottom: 10px; }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 20px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+
+    .badge.online  { background: #1e3d2f; color: #4caf7d; }
+    .badge.offline { background: #3d1e1e; color: #e05c5c; }
+
+    .latency { font-size: 0.82rem; color: #aaa; margin-top: 8px; }
+
+    /* ── Section titles ── */
+    .section-title {
+      font-size: 1rem;
+      font-weight: 600;
+      color: #7eb8f7;
+      margin-bottom: 14px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #2e3150;
+    }
+
+    /* ── Charts ── */
+    .charts {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      margin-bottom: 28px;
+    }
+
+    @media (max-width: 768px) { .charts { grid-template-columns: 1fr; } }
+
+    .chart-box {
+      background: #1a1d2e;
+      border-radius: 12px;
+      padding: 20px;
+    }
+
+    canvas { max-height: 220px; }
+
+    /* ── Ports Table ── */
+    .table-box {
+      background: #1a1d2e;
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 28px;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th { text-align: left; padding: 10px 14px; color: #888; border-bottom: 1px solid #2e3150; }
+    td { padding: 10px 14px; border-bottom: 1px solid #1e2035; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #1e2240; }
+
+    /* ── Scan Button ── */
+    .toolbar {
+      display: flex;
+      justify-content: flex-end;
+      margin-bottom: 20px;
+    }
+
+    button {
+      background: #3a6fd8;
+      color: white;
+      border: none;
+      padding: 10px 22px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    button:hover    { background: #2d5abf; }
+    button:disabled { background: #555; cursor: not-allowed; }
+
+    .last-updated { font-size: 0.78rem; color: #666; margin-top: 20px; text-align: center; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🖥️ Network Monitor Dashboard</h1>
+  <span id="clock">--</span>
+</header>
+
+<div class="container">
+
+  <div class="toolbar">
+    <button id="scanBtn" onclick="triggerScan()">🔄 Scan Now</button>
+  </div>
+
+  <!-- Device Status Cards -->
+  <div class="section-title">📡 Device Status</div>
+  <div class="cards" id="deviceCards">
+    <div class="card"><div class="device-name">Loading...</div></div>
+  </div>
+
+  <!-- Charts -->
+  <div class="charts">
+    <div class="chart-box">
+      <div class="section-title">📶 Latency History (ms)</div>
+      <canvas id="latencyChart"></canvas>
+    </div>
+    <div class="chart-box">
+      <div class="section-title">🌐 Bandwidth Usage (MB)</div>
+      <canvas id="bandwidthChart"></canvas>
+    </div>
+  </div>
+
+  <!-- Open Ports Table -->
+  <div class="table-box">
+    <div class="section-title">🔓 Open Ports</div>
+    <table>
+      <thead>
+        <tr>
+          <th>IP Address</th>
+          <th>Open Ports</th>
+          <th>Last Scanned</th>
+        </tr>
+      </thead>
+      <tbody id="portsTable">
+        <tr><td colspan="3">Loading...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="last-updated">Auto-refreshes every 30 seconds</div>
+</div>
+
+<script>
+  let latencyChart, bandwidthChart;
+
+  // ── Clock ────────────────────────────────────────────────
+  function updateClock() {
+    document.getElementById("clock").textContent = new Date().toLocaleTimeString();
+  }
+  setInterval(updateClock, 1000);
+  updateClock();
+
+  // ── Device Status Cards ──────────────────────────────────
+  async function loadStatus() {
+    const res  = await fetch("/api/status");
+    const data = await res.json();
+    const container = document.getElementById("deviceCards");
+    container.innerHTML = "";
+
+    data.forEach(device => {
+      const cls = device.status === "Online" ? "online" : "offline";
+      container.innerHTML += `
+        <div class="card ${cls}">
+          <div class="device-name">${device.name}</div>
+          <div class="device-ip">${device.ip}</div>
+          <span class="badge ${cls}">${device.status}</span>
+          <div class="latency">
+            ${device.latency !== null ? "⚡ " + device.latency + " ms" : "No response"}
+          </div>
+          <div class="latency" style="margin-top:4px">🕐 ${device.timestamp}</div>
+        </div>`;
+    });
+  }
+
+  // ── Latency Chart ────────────────────────────────────────
+  async function loadLatencyChart() {
+    const res  = await fetch("/api/history");
+    const data = await res.json();
+
+    // Group by device name
+    const grouped = {};
+    data.reverse().forEach(row => {
+      if (!grouped[row.name]) grouped[row.name] = { labels: [], values: [] };
+      grouped[row.name].labels.push(row.timestamp.slice(11, 19));
+      grouped[row.name].values.push(row.latency);
+    });
+
+    const colors = ["#7eb8f7", "#4caf7d", "#f7c97e", "#e05c5c"];
+    const datasets = Object.keys(grouped).map((name, i) => ({
+      label:           name,
+      data:            grouped[name].values,
+      borderColor:     colors[i % colors.length],
+      backgroundColor: "transparent",
+      tension:         0.4,
+      pointRadius:     2,
+    }));
+
+    const labels = Object.values(grouped)[0]?.labels || [];
+
+    if (latencyChart) latencyChart.destroy();
+    latencyChart = new Chart(document.getElementById("latencyChart"), {
+      type: "line",
+      data: { labels, datasets },
+      options: {
+        plugins: { legend: { labels: { color: "#aaa", font: { size: 11 } } } },
+        scales: {
+          x: { ticks: { color: "#666", maxTicksLimit: 6 }, grid: { color: "#2e3150" } },
+          y: { ticks: { color: "#666" }, grid: { color: "#2e3150" } }
+        }
+      }
+    });
+  }
+
+  // ── Bandwidth Chart ──────────────────────────────────────
+  async function loadBandwidthChart() {
+    const res  = await fetch("/api/bandwidth");
+    const data = await res.json();
+    data.reverse();
+
+    const labels = data.map(r => r.timestamp.slice(11, 19));
+    const sent   = data.map(r => r.mb_sent);
+    const recv   = data.map(r => r.mb_recv);
+
+    if (bandwidthChart) bandwidthChart.destroy();
+    bandwidthChart = new Chart(document.getElementById("bandwidthChart"), {
+      type: "bar",
+      data: {
+        labels,
+        datasets: [
+          { label: "Sent (MB)",     data: sent, backgroundColor: "#3a6fd8" },
+          { label: "Received (MB)", data: recv, backgroundColor: "#4caf7d" },
+        ]
+      },
+      options: {
+        plugins: { legend: { labels: { color: "#aaa", font: { size: 11 } } } },
+        scales: {
+          x: { ticks: { color: "#666", maxTicksLimit: 6 }, grid: { color: "#2e3150" } },
+          y: { ticks: { color: "#666" }, grid: { color: "#2e3150" } }
+        }
+      }
+    });
+  }
+
+  // ── Ports Table ──────────────────────────────────────────
+  async function loadPorts() {
+    const res  = await fetch("/api/ports");
+    const data = await res.json();
+    const tbody = document.getElementById("portsTable");
+
+    if (data.length === 0) {
+      tbody.innerHTML = "<tr><td colspan='3'>No port data yet</td></tr>";
+      return;
+    }
+
+    tbody.innerHTML = data.map(row => `
+      <tr>
+        <td>${row.ip}</td>
+        <td>${row.ports ? row.ports.split(",").map(p => `<span style="background:#1e2e50;padding:2px 8px;border-radius:4px;margin-right:4px;font-size:0.8rem">${p}</span>`).join("") : "None"}</td>
+        <td>${row.timestamp}</td>
+      </tr>`).join("");
+  }
+
+  // ── Manual Scan ──────────────────────────────────────────
+  async function triggerScan() {
+    const btn = document.getElementById("scanBtn");
+    btn.disabled = true;
+    btn.textContent = "⏳ Scanning...";
+    await fetch("/api/scan");
+    await loadAll();
+    btn.disabled = false;
+    btn.textContent = "🔄 Scan Now";
+  }
+
+  // ── Load Everything ──────────────────────────────────────
+  async function loadAll() {
+    await Promise.all([
+      loadStatus(),
+      loadLatencyChart(),
+      loadBandwidthChart(),
+      loadPorts(),
+    ]);
+  }
+
+  // Auto-refresh every 30 seconds
+  loadAll();
+  setInterval(loadAll, 30000);
+</script>
+</body>
+</html>
